@@ -61,7 +61,7 @@ class PhoneNumberMatcherResolutionTest extends TestCase
     {
         User::factory()->create(['phone' => '55503333']);
 
-        $this->assertNull(PhoneNumberMatcher::findUniqueMatch('970594302492'));
+        $this->assertNull(PhoneNumberMatcher::findUniqueMatch('96855509999'));
     }
 
     public function test_ignores_users_without_a_phone_number(): void

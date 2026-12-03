@@ -1,0 +1,230 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Company;
+use App\Models\Project;
+use App\Models\User;
+use App\Models\WhatsappActionLog;
+use App\Models\WhatsappContact;
+use App\Models\WhatsappMessage;
+use App\Services\Ai\AiRequestException;
+use App\Services\Ai\AnthropicClient;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/**
+ * The internal API the WhatsApp service talks to (auth, contact resolution, message storage and
+ * the AI step). Claude is faked; runs against the dev database inside a rolled-back transaction.
+ */
+class WhatsappInternalApiTest extends TestCase
+{
+    private const TOKEN = 'test-internal-token';
+
+    private Company $company;
+
+    private Project $project;
+
+    private User $user;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        DB::beginTransaction();
+
+        config(['services.whatsapp_internal.token' => self::TOKEN]);
+
+        $this->company = Company::create(['name' => 'Internal API Test Co '.uniqid()]);
+        $this->project = Project::create(['company_id' => $this->company->id, 'name' => 'مشروع الاختبار', 'completion_percentage' => 10, 'status' => 'processing']);
+        $this->user = User::factory()->create(['company_id' => $this->company->id]);
+    }
+
+    protected function tearDown(): void
+    {
+        DB::rollBack();
+        parent::tearDown();
+    }
+
+    /** @param  array<string, mixed>  $data */
+    private function api(string $method, string $uri, array $data = [])
+    {
+        return $this->withHeaders(['X-Internal-Token' => self::TOKEN])->json($method, "/internal/whatsapp/$uri", $data);
+    }
+
+    private function message(string $type = 'text'): WhatsappMessage
+    {
+        $contact = WhatsappContact::create(['phone_number' => '96855512'.random_int(100, 999), 'first_seen_at' => now(), 'is_linked' => false]);
+
+        return WhatsappMessage::create([
+            'wa_message_id' => 'wamid.test.'.uniqid(),
+            'whatsapp_contact_id' => $contact->id,
+            'user_id' => $this->user->id,
+            'company_id' => $this->company->id,
+            'project_id' => $this->project->id,
+            'type' => $type,
+            'original_text' => 'نص',
+            'status' => 'received',
+            'received_at' => now(),
+        ]);
+    }
+
+    /** @param  array<string, mixed>  $analysis */
+    private function fakeClaude(array $analysis, int $times = 1): void
+    {
+        $this->mock(AnthropicClient::class, function ($mock) use ($analysis, $times) {
+            $mock->shouldReceive('send')->times($times)->andReturn([]);
+            $mock->shouldReceive('toolInputFrom')->times($times)->andReturn($analysis);
+        });
+    }
+
+    /** @param  array<string, mixed>  $overrides */
+    private function analysis(array $overrides = []): array
+    {
+        return [...[
+            'classification' => 'update',
+            'confidence' => 90,
+            'confidence_factors' => [['name' => 'clarity', 'score' => 90]],
+            'extracted_fields' => ['نسبة' => '60'],
+            'language_detected' => 'Arabic',
+            'reply_text' => 'تم تسجيل التحديث',
+        ], ...$overrides];
+    }
+
+    private function process(WhatsappMessage $message)
+    {
+        return $this->api('POST', 'process-message', [
+            'whatsapp_message_id' => $message->id, 'company_id' => $this->company->id,
+            'project_id' => $this->project->id, 'user_id' => $this->user->id, 'text' => 'خلصنا 60 بالمية',
+        ]);
+    }
+
+    public function test_every_route_needs_the_internal_token(): void
+    {
+        $this->postJson('/internal/whatsapp/resolve-contact', ['phone_number' => '96855500001'])->assertUnauthorized();
+        $this->withHeaders(['X-Internal-Token' => 'wrong'])->postJson('/internal/whatsapp/resolve-contact', ['phone_number' => '96855500001'])->assertUnauthorized();
+    }
+
+    public function test_with_no_token_configured_nothing_gets_in_even_with_an_empty_header(): void
+    {
+        config(['services.whatsapp_internal.token' => '']);
+
+        $this->withHeaders(['X-Internal-Token' => ''])->postJson('/internal/whatsapp/resolve-contact', ['phone_number' => '96855500001'])->assertUnauthorized();
+        $this->postJson('/internal/whatsapp/resolve-contact', ['phone_number' => '96855500001'])->assertUnauthorized();
+    }
+
+    public function test_an_unknown_number_becomes_one_unlinked_contact(): void
+    {
+        $first = $this->api('POST', 'resolve-contact', ['phone_number' => '96855500777'])->assertOk()
+            ->assertJsonPath('data.is_linked', false)->assertJsonPath('data.user', null)->assertJsonPath('data.projects', []);
+
+        $second = $this->api('POST', 'resolve-contact', ['phone_number' => '96855500777'])->assertOk();
+
+        $this->assertSame($first->json('data.contact_id'), $second->json('data.contact_id'));
+    }
+
+    public function test_a_number_matching_exactly_one_user_is_linked_with_their_company(): void
+    {
+        $this->user->update(['phone' => '55500888']);
+
+        $this->api('POST', 'resolve-contact', ['phone_number' => '96855500888'])->assertOk()
+            ->assertJsonPath('data.is_linked', true)
+            ->assertJsonPath('data.user.id', $this->user->id)
+            ->assertJsonPath('data.company.id', $this->company->id);
+    }
+
+    public function test_storing_the_same_whatsapp_message_twice_is_harmless(): void
+    {
+        $payload = ['wa_message_id' => 'wamid.dup.'.uniqid(), 'phone_number' => '96855500999', 'type' => 'text', 'original_text' => 'مرحبا'];
+
+        $first = $this->api('POST', 'messages', $payload)->assertCreated();
+        $second = $this->api('POST', 'messages', $payload)->assertOk();
+
+        $this->assertSame($first->json('data.id'), $second->json('data.id'));
+        $this->assertSame(1, WhatsappMessage::where('wa_message_id', $payload['wa_message_id'])->count());
+    }
+
+    public function test_a_clear_progress_update_is_applied_and_answered(): void
+    {
+        $this->fakeClaude($this->analysis(['action' => ['key' => 'update_progress', 'params' => ['percentage' => 60]]]));
+        $message = $this->message();
+
+        $this->process($message)->assertOk()
+            ->assertJsonPath('data.needs_review', false)
+            ->assertJsonPath('data.reply_text', 'تم تسجيل التحديث')
+            ->assertJsonPath('data.action.status', 'success');
+
+        $this->assertSame(60, (int) $this->project->fresh()->completion_percentage);
+        $this->assertSame('completed', $message->fresh()->status);
+        $this->assertNotNull($message->fresh()->processed_at);
+    }
+
+    public function test_a_status_change_waits_for_approval_and_sends_no_reply(): void
+    {
+        $this->fakeClaude($this->analysis(['action' => ['key' => 'update_status', 'params' => ['status' => 'completed']]]));
+        $message = $this->message();
+
+        $this->process($message)->assertOk()
+            ->assertJsonPath('data.needs_review', true)
+            ->assertJsonPath('data.reply_text', null)
+            ->assertJsonPath('data.action.status', 'pending_approval');
+
+        $this->assertSame('processing', $this->project->fresh()->status);   // not touched
+        $this->assertSame('needs_review', $message->fresh()->status);
+    }
+
+    public function test_an_expense_waits_for_approval_and_nothing_is_recorded(): void
+    {
+        $this->fakeClaude($this->analysis(['action' => ['key' => 'log_expense', 'params' => ['title' => 'اسمنت', 'amount' => 500]]]));
+        $message = $this->message();
+
+        $this->process($message)->assertOk()->assertJsonPath('data.action.status', 'pending_approval');
+
+        $this->assertSame('pending_approval', WhatsappActionLog::where('whatsapp_message_id', $message->id)->value('status'));
+        $this->assertSame(0, DB::table('project_expenses')->where('project_id', $this->project->id)->count());
+    }
+
+    public function test_low_confidence_goes_to_review_and_changes_nothing(): void
+    {
+        $this->fakeClaude($this->analysis(['confidence' => 40, 'action' => ['key' => 'update_progress', 'params' => ['percentage' => 99]]]));
+        $message = $this->message();
+
+        $this->process($message)->assertOk()
+            ->assertJsonPath('data.needs_review', true)
+            ->assertJsonPath('data.reply_text', null);
+
+        $this->assertSame(10, (int) $this->project->fresh()->completion_percentage);
+    }
+
+    public function test_an_out_of_range_percentage_is_refused_by_the_executor(): void
+    {
+        $this->fakeClaude($this->analysis(['action' => ['key' => 'update_progress', 'params' => ['percentage' => 150]]]));
+        $message = $this->message();
+
+        $this->process($message)->assertOk()->assertJsonPath('data.action.status', 'failed');
+
+        $this->assertSame(10, (int) $this->project->fresh()->completion_percentage);
+    }
+
+    public function test_retrying_a_processed_message_does_not_run_the_ai_or_reply_twice(): void
+    {
+        $this->fakeClaude($this->analysis(['action' => ['key' => 'update_progress', 'params' => ['percentage' => 60]]]), times: 1);
+        $message = $this->message();
+
+        $this->process($message)->assertOk();
+        $this->process($message)->assertOk()->assertJsonPath('data.reply_text', null);   // the mock allows only ONE Claude call
+
+        $this->assertSame(1, WhatsappActionLog::where('whatsapp_message_id', $message->id)->count());
+    }
+
+    public function test_a_failing_ai_call_returns_502_so_the_service_can_retry(): void
+    {
+        $this->mock(AnthropicClient::class, function ($mock) {
+            $mock->shouldReceive('send')->andThrow(new AiRequestException('Anthropic is down'));
+        });
+        $message = $this->message();
+
+        $this->process($message)->assertStatus(502);
+
+        $this->assertNull($message->fresh()->processed_at);   // still retryable
+    }
+}
