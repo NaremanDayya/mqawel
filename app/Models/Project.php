@@ -12,7 +12,7 @@ class Project extends Model
 {
     use HasFactory;
 
-    protected $fillable= [
+    protected $fillable = [
         'company_id',
         'storage_id',
         'name',
@@ -36,27 +36,33 @@ class Project extends Model
         'photos' => 'array',
     ];
 
-    public function company() : BelongsTo {
+    public function company(): BelongsTo
+    {
         return $this->belongsTo(Company::class, 'company_id');
     }
 
-    public function storage() : BelongsTo {
+    public function storage(): BelongsTo
+    {
         return $this->belongsTo(Storage::class, 'storage_id');
     }
 
-    public function expenses() : HasMany {
+    public function expenses(): HasMany
+    {
         return $this->hasMany(ProjectExpense::class, 'project_id');
     }
 
-    public function storages() : HasMany {
+    public function storages(): HasMany
+    {
         return $this->hasMany(ProjectStorage::class);
     }
 
-    public function users() : HasMany {
+    public function users(): HasMany
+    {
         return $this->hasMany(ProjectUser::class);
     }
 
-    public function workers() : HasMany {
+    public function workers(): HasMany
+    {
         return $this->hasMany(ProjectWorker::class);
     }
 
@@ -64,11 +70,18 @@ class Project extends Model
         return $this->belongsToMany(Item::class, 'project_items')->withPivot('quantity');
     }*/
 
-    public function items(): HasMany {
+    public function items(): HasMany
+    {
         return $this->hasMany(Item::class, 'project_id');
     }
 
-    public function files() : HasMany {
+    public function files(): HasMany
+    {
         return $this->hasMany(File::class, 'parent_id')->where('parent_table', '=', 'projects');
+    }
+
+    public function whatsappMessages(): HasMany
+    {
+        return $this->hasMany(WhatsappMessage::class, 'project_id');
     }
 }

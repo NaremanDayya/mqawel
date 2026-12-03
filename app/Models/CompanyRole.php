@@ -56,14 +56,19 @@ class CompanyRole extends Model
         'can_read_document_creator',
         'can_write_document_creator',
         'can_edit_document_creator',
+        'can_read_whatsapp_updates',
+        'can_write_whatsapp_updates',
+        'can_edit_whatsapp_updates',
         'created_by',
     ];
 
-    public function createdBy(): BelongsTo {
+    public function createdBy(): BelongsTo
+    {
         return $this->belongsTo(User::class, 'created_by');
     }
 
-    public function users(): HasMany {
+    public function users(): HasMany
+    {
         return $this->hasMany(User::class, 'role_id');
     }
 

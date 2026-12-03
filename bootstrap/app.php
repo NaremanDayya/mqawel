@@ -1,5 +1,10 @@
 <?php
 
+// Apache on Windows runs every site in one process. With putenv enabled, each Laravel app
+// copies its .env into that shared process environment and other sites on the same server
+// (like the WhatsApp platform) inherit it — e.g. getting the wrong DB connection.
+\Illuminate\Support\Env::disablePutenv();
+
 /*
 |--------------------------------------------------------------------------
 | Create The Application

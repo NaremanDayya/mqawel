@@ -3,16 +3,15 @@
 namespace App\Filament\Master\Resources;
 
 use App\Filament\Master\Resources\CompanyResource\Pages;
-use App\Filament\Master\Resources\CompanyResource\RelationManagers;
 use App\Filament\Master\Resources\CompanyResource\RelationManagers\ProjectsRelationManager;
 use App\Filament\Master\Resources\CompanyResource\RelationManagers\SubscriptionsRelationManager;
 use App\Filament\Master\Resources\CompanyResource\RelationManagers\UsersRelationManager;
 use App\Models\Company;
-use Filament\Forms;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Group;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Section;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Form;
@@ -23,8 +22,6 @@ use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Support\Facades\Auth;
 
 class CompanyResource extends Resource
@@ -38,9 +35,9 @@ class CompanyResource extends Resource
         return ['name', 'email', 'phone'];
     }
 
-    protected static ?string $navigationGroup= 'companies';
+    protected static ?string $navigationGroup = 'companies';
 
-    protected static ?int $navigationSort= 1;
+    protected static ?int $navigationSort = 1;
 
     public static function getNavigationBadge(): ?string
     {
@@ -68,12 +65,17 @@ class CompanyResource extends Resource
                         TextInput::make('business_number')->label(__('backend.business_number')),
                         TextInput::make('tax_number')->label(__('backend.tax_number')),
                         TextInput::make('activity')->label(__('backend.activity')),
+                        Select::make('whatsapp_language')
+                            ->label(__('backend.wa_company_language'))
+                            ->helperText(__('backend.wa_company_language_hint'))
+                            ->options(['ar' => __('backend.wa_language_ar'), 'en' => __('backend.wa_language_en')])
+                            ->native(false),
                     ])->columns(2),
                     Section::make()->schema([
                         Toggle::make('is_active')->default(true)->label(__('backend.active')),
                         Toggle::make('is_verified')->label(__('backend.verified')),
-                    ])
-                ])
+                    ]),
+                ]),
             ]);
     }
 

@@ -44,6 +44,9 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/login', [AuthController::class, 'login']);
 
+// Actions sent by the multi-tenant WhatsApp platform; authenticated by a signed body, not a user token.
+Route::post('/whatsapp-platform/actions', \App\Http\Controllers\Internal\WhatsappPlatformActionController::class);
+
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user', function (Request $request) {
         return $request->user();

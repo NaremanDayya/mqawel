@@ -49,25 +49,34 @@ class User extends Authenticatable implements FilamentUser, HasAvatar
         'dashboard_preferences' => 'array',
     ];
 
-    public function company() : BelongsTo {
+    public function company(): BelongsTo
+    {
         return $this->belongsTo(Company::class, 'company_id');
     }
 
-    public function role() : BelongsTo {
+    public function role(): BelongsTo
+    {
         return $this->belongsTo(CompanyRole::class, 'role_id');
     }
 
-    public function projects() : HasMany {
+    public function projects(): HasMany
+    {
         return $this->hasMany(ProjectUser::class);
     }
 
-    public function files() : HasMany {
+    public function files(): HasMany
+    {
         return $this->hasMany(File::class, 'parent_id')->where('parent_table', '=', 'users');
+    }
+
+    public function whatsappMessages(): HasMany
+    {
+        return $this->hasMany(WhatsappMessage::class, 'user_id');
     }
 
     public function getFilamentAvatarUrl(): ?string
     {
-        return !empty($this->picture) ? asset('storage/'.$this->picture) : asset('images/no_profile_picture.png');
+        return ! empty($this->picture) ? asset('storage/'.$this->picture) : asset('images/no_profile_picture.png');
     }
 
     public function canAccessPanel(Panel $panel): bool

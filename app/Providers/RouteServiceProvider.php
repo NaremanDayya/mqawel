@@ -18,6 +18,7 @@ class RouteServiceProvider extends ServiceProvider
      * @var string
      */
     public const HOME = '/home';
+
     protected $namespace = 'App\\Http\\Controllers';
 
     /**
@@ -34,6 +35,11 @@ class RouteServiceProvider extends ServiceProvider
                 ->prefix('api')
                 ->namespace($this->namespace)
                 ->group(base_path('routes/api.php'));
+
+            Route::middleware(['api', 'internal.token'])
+                ->prefix('internal')
+                ->namespace($this->namespace)
+                ->group(base_path('routes/internal.php'));
 
             Route::middleware('web')
                 ->namespace($this->namespace)
